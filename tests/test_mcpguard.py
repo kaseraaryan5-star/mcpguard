@@ -104,3 +104,24 @@ def test_dashboard_renders():
     r = client.get("/")
     assert r.status_code == 200
     assert "MCPGuard" in r.text
+
+
+def test_redacts_jwt_slack_and_openssh_private_key():
+    from mcpguard.guard import inspect_payload
+
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": {
+            "auth": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            "slack": "xox" + "b-" + "1234567890" + "-" + "123456789012" + "-" + "AbCdEfGhIjKlMnOpQrStUvWx",
+            "ssh": "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END " + "OPENSSH PRIVATE KEY-----",
+        },
+    }
+    clean, injections, pii = inspect_payload(payload)
+    assert injections == []
+    assert clean["params"]["auth"] == "[REDACTED_JWT]"
+    assert clean["params"]["slack"] == "[REDACTED_SLACK_TOKEN]"
+    assert clean["params"]["ssh"] == "[REDACTED_PRIVATE_KEY]"
+    assert set(pii) == {"jwt", "slack_token", "private_key"}

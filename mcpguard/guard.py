@@ -5,6 +5,11 @@ import re
 from typing import Any
 
 PII_PATTERNS: dict[str, re.Pattern[str]] = {
+    "private_key": re.compile(
+        r"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----|-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----"
+    ),
+    "jwt": re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    "slack_token": re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
     "openai_or_api_key": re.compile(r"\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b"),
     "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
     "indian_phone": re.compile(r"(?:\+91[-\s]?)?[6-9]\d{9}\b"),
