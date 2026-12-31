@@ -1,24 +1,22 @@
 # MCPGuard
 
-**Sub-millisecond Security, PII Redaction, Audit & Replay Proxy for MCP Servers.**
+**Sub-millisecond Security, PII Redaction, Audit & Replay Proxy for HTTP and `stdio` MCP Servers.**
 
-Drop `MCPGuard` in front of any HTTP/JSON-RPC 2.0 Model Context Protocol (MCP) server with a 1-line URL swap — no changes to your agent or tool code required.
+Drop `MCPGuard` in front of any **HTTP/JSON-RPC 2.0** or **`stdio`** Model Context Protocol (MCP) server with a 1-line URL or command wrap — no changes to your agent or tool code required.
 
 ## Benchmark (Guardrail Overhead)
 
-Recursive JSON scanning (PII/secret redaction + prompt-injection detection) across 1,000 runs on Apple Silicon:
+Recursive JSON scanning (PII/secret redaction + prompt-injection detection) across 5,000 runs:
 
 | Check | Runs | p50 (ms) | p95 (ms) |
 | :--- | ---: | ---: | ---: |
-| `inspect_payload` (nested JSON-RPC `tools/call`) | 1,000 | **0.0089** | **0.0448** |
-
-Less than **45 microseconds at p95** — practically zero latency overhead.
+| `inspect_payload` (nested JSON-RPC `tools/call`) | 5,000 | **0.0144** | **0.0616** |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  A[Claude Code / Cursor / Agent] --> B[MCPGuard Proxy<br/>POST /mcp/:server]
+  A[Claude Desktop / Cursor / Agent] --> B[MCPGuard Proxy<br/>HTTP /mcp/:server or stdio wrap]
   B --> C{Pre-Flight Firewall<br/>Injection + PII Redact + Rate Limit}
   C -- Blocked --> D[403 JSON-RPC -32001]
   C -- Clean --> E[Upstream MCP Server]
@@ -27,21 +25,40 @@ flowchart LR
   F --> A
 ```
 
-## Features (v0.1.0)
+## Features (v0.2.0)
 
-- **Drop-in JSON-RPC 2.0 Proxy (`POST /mcp/{server_name}`):** Configure via `MCPGUARD_UPSTREAMS` JSON env var or `X-Upstream-URL` header.
-- **Bidirectional PII & Injection Firewall (`mcpguard/guard.py`):** Recursively scans nested JSON request & response payloads — redacts API keys (`sk-`, `ghp_`, `AKIA`), emails, Indian phone numbers, and PAN cards, and blocks direct prompt-injection phrases before hitting upstream tools.
+- **`stdio` Proxy CLI (`mcpguard wrap`):** Zero-extra-dependency wrapper for Claude Desktop, Cursor, and CLI agents — intercepts newline-delimited JSON-RPC 2.0 over `stdin`/`stdout`.
+- **Drop-in HTTP JSON-RPC 2.0 Proxy (`POST /mcp/{server_name}`):** Configure via `MCPGUARD_UPSTREAMS` JSON env var or `X-Upstream-URL` header.
+- **Bidirectional PII & Injection Firewall (`mcpguard/guard.py`):** Recursively scans nested JSON request & response payloads — redacts API keys (`sk-`, `ghp_`, `AKIA`), JWTs, Slack tokens (`xoxb-` etc.), OpenSSH/RSA/EC/DSA private keys (including truncated blocks without footers), emails, Indian phone numbers (`(?<!\d)` guarded), and PAN cards. Blocks direct and zero-width Unicode/whitespace-obfuscated prompt-injection payloads (`-32001` request, `-32002` response).
 - **Sliding-Window Rate Limiting:** Per-client, per-server `429` protection (`MCPGUARD_RATE_LIMIT_MAX` / `MCPGUARD_RATE_LIMIT_WINDOW_SEC`).
-- **SQLite Audit Log & 1-Click Replay:** Logs every call (`method`, `tool_name`, `status`, `blocked_reason`, `pii_redacted_count`, `latency_ms`) and replays any call via `POST /api/replay/{log_id}` or the built-in dashboard.
+- **SQLite Audit Log & 1-Click Replay:** Logs every call (`method`, `tool_name`, `status`, `blocked_reason`, `pii_redacted_count`, `latency_ms`) and replays any HTTP call via `POST /api/replay/{log_id}` or the built-in dashboard.
 - **Live Audit Dashboard (`GET /`):** Zero-dependency auto-refreshing UI with `Total Calls`, `Blocked`, `PII Redacted`, `p50/p95 ms`, and 1-click Replay.
 
 ## 30-Second Quickstart
 
-### Local
+### 1. Install (for `mcpguard` CLI + HTTP server)
 
 ```bash
-pip install -r requirements.txt
-export MCPGUARD_UPSTREAMS='{"ask-the-repo":"[http://127.0.0.1:8000/mcp](http://127.0.0.1:8000/mcp)"}'
+python -m pip install -e .
+```
+
+### 2. `stdio` Proxy (Claude Desktop / Cursor)
+
+```json
+{
+  "mcpServers": {
+    "filesystem-guarded": {
+      "command": "mcpguard",
+      "args": ["wrap", "--server", "fs", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  }
+}
+```
+
+### 3. HTTP Proxy (Local)
+
+```bash
+export MCPGUARD_UPSTREAMS='{"ask-the-repo":"http://127.0.0.1:8000/mcp"}'
 uvicorn mcpguard.app:app --port 8080
 ```
 
@@ -52,14 +69,14 @@ Open **`http://127.0.0.1:8080`** for the live dashboard.
 ```bash
 docker build -t mcpguard .
 docker run -p 8080:8080 \
-  -e MCPGUARD_UPSTREAMS='{"ask-the-repo":"[http://host.docker.internal:8000/mcp](http://host.docker.internal:8000/mcp)"}' \
+  -e MCPGUARD_UPSTREAMS='{"ask-the-repo":"http://host.docker.internal:8000/mcp"}' \
   mcpguard
 ```
 
 ### Example Proxied Call
 
 ```bash
-curl -X POST [http://127.0.0.1:8080/mcp/ask-the-repo](http://127.0.0.1:8080/mcp/ask-the-repo) \
+curl -X POST http://127.0.0.1:8080/mcp/ask-the-repo \
   -H "Content-Type: application/json" \
   -d '{
     "jsonrpc": "2.0",
@@ -83,22 +100,20 @@ curl -X POST [http://127.0.0.1:8080/mcp/ask-the-repo](http://127.0.0.1:8080/mcp/
 ## Testing
 
 ```bash
-python -m pytest -q
-# 5 passed in 0.44s
+python -m pytest -v
+# 26 passed
 ```
 
-Covers bidirectional PII redaction, pre-flight prompt-injection blocking, 1-click replay, per-client `429` rate limiting, and dashboard rendering using offline `httpx.MockTransport`.
+Covers bidirectional PII & secret redaction (API keys, JWT, Slack, OpenSSH/RSA PEM including truncated keys, Indian phone & PAN), zero-width Unicode & whitespace-obfuscated prompt injection blocking, upstream response injection blocking (`-32002`), false-positive guards, replay, `404`/`502`/`429` paths, dashboard rendering, and 3 real subprocess `stdio` wrap CLI tests.
 
-## Known Limitations (v0.1)
+## Known Limitations (v0.2)
 
-- Rule-based prompt-injection detection catches direct override phrases only; paraphrased/obfuscated attacks need an optional secondary classifier.
-- Supports HTTP JSON-RPC 2.0 MCP transport (`stdio` wrapper planned next).
+- Rule-based prompt-injection detection catches direct and zero-width/whitespace-obfuscated override phrases; paraphrased semantic attacks need an optional secondary classifier.
 - Single-node SQLite storage (swap to PostgreSQL for multi-instance production).
 - No auth/RBAC on dashboard endpoints yet — keep behind a private network or reverse proxy.
 
 ## Roadmap
 
-- `stdio` proxy CLI (`mcpguard wrap -- npx ...`) for Claude Desktop / Cursor configs
 - Per-tool allow/deny policies (`mcpguard.yaml`)
 - Slack/webhook alerts on blocked calls or secret leaks
 - PostgreSQL backend + team auth & API keys
