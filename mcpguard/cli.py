@@ -207,16 +207,15 @@ def cmd_wrap(command: list[str], *, server_name: str, db_path: str) -> int:
         _proxy_streams(
             sys.stdin,
             sys.stdout,
-            proc.stdout,
             proc.stdin,
+            proc.stdout,
             server_name=server_name,
             upstream_cmd=" ".join(command),
             store=store,
         )
     except KeyboardInterrupt:
         proc.terminate()
-    finally:
-        return proc.wait()
+    return proc.wait()
 
 
 def build_parser() -> argparse.ArgumentParser:
