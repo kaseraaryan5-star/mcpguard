@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcpguard"
+version = "0.2.0"
+description = "Sub-millisecond security, PII redaction, audit & replay proxy for HTTP and stdio MCP servers."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+mcpguard = "mcpguard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["mcpguard*"]
